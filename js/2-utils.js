@@ -56,8 +56,7 @@ function manageOpenPanels(panelToKeep) {
   });
 }
 
-// opening any regular panel resets the live train sheets special
-// in front / demoted stacking too so it never gets left open behind one
+// used for smooth transition of panels when they close
 function clearDemotedPanels() {
   stopInfoPanel.classList.remove('panel-demoted');
   suburbanStationPanel.classList.remove('panel-demoted');
@@ -65,17 +64,15 @@ function clearDemotedPanels() {
   metroStationPanel.classList.remove('panel-demoted');
   cityStopPanel.classList.remove('panel-demoted');
   schedulePanel.classList.remove('panel-demoted');
-  if (typeof closeLiveTrainSheet === 'function') closeLiveTrainSheet();
 }
 
-// a closed sheet only slides off via transform, its content stays live -
-// force-close them all here so nothing shows through underneath
 function closeAllInfoPanels() {
   stopTimer();
   stopSuburbanTimer();
   if (typeof stopFerryCountdownTicker === 'function') stopFerryCountdownTicker();
   if (typeof stopCityLiveTimer === 'function') stopCityLiveTimer();
   if (typeof clearCitySelectedStopMarker === 'function') clearCitySelectedStopMarker();
+  if (typeof closeLiveTrainSheet === 'function') closeLiveTrainSheet();
   [stopInfoPanel, metroStationPanel, suburbanStationPanel, tramStationPanel, ferryStationPanel, cityStopPanel, schedulePanel].forEach((panel) => {
     if (panel) panel.classList.remove('visible');
   });

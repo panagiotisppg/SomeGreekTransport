@@ -33,23 +33,18 @@ const createRouteTimerUI = (routeCode, lineID, color) => {
         <div class="route-timer-text">${lineID}</div>
     `;
 
-    // click listener for the popup
     wrapper.addEventListener('click', (e) => {
         e.stopPropagation(); // stop map from clicking
 
-        // find the route data
         const route = plottedRoutes.find(r => r.routeCode === routeCode);
         if (!route) return;
 
-        // close other panels
         manageOpenPanels('timer');
 
-        // populate popup text
         if (timerPopupRouteName) {
             timerPopupRouteName.innerHTML = `<span style="color:${colorHex[route.color]}">${route.lineID}</span> ${route.routeDescr}`;
         }
 
-        // handle delete button
         if (timerPopupDeleteBtn) {
             timerPopupDeleteBtn.onclick = (ev) => {
                 ev.stopPropagation();
@@ -58,7 +53,6 @@ const createRouteTimerUI = (routeCode, lineID, color) => {
             };
         }
 
-        // position and show the popup
         const rect = wrapper.getBoundingClientRect();
         if (timerOptionsPopup) {
             timerOptionsPopup.style.top = `${rect.top}px`;
@@ -276,8 +270,8 @@ async function plotAnimatedRoute(routeCode, lineID, routeDescr) {
   }
   const lineStyle = routeStyles[color];
 
-  // start the timer immediately so logic works
-  // the visual element gets added in the rendering phase below
+  // counting starts now even though its floating ui only appears once the
+  // route data below finishes fetching
   startBusLocationTimer(routeCode, color);
 
   const detailsUrl = `${PROXY_URL}${encodeURIComponent(`https://telematics.oasa.gr/api/?act=webGetRoutesDetailsAndStops&p1=${routeCode}&t=${Date.now()}`)}`;
@@ -323,7 +317,6 @@ async function plotAnimatedRoute(routeCode, lineID, routeDescr) {
     const startRouteVisuals = async () => {
         clearRouteButton.style.display = "flex";
 
-        // add the floating timer to the ui
         const timerUI = createRouteTimerUI(routeCode, lineID, color);
         if (activeTimersContainer) {
             activeTimersContainer.appendChild(timerUI);
@@ -412,10 +405,8 @@ function clearRoutes(routesToDelete) {
   }
 
   routesToDelete.forEach((route) => {
-    // stop the data logic
     stopBusLocationTimer(route.routeCode);
 
-    // animate and remove the visual timer
     const timerEl = document.getElementById(`route-timer-${route.routeCode}`);
     if (timerEl) {
         timerEl.classList.add('fade-out'); // triggers opacity/scale/height animation
@@ -494,7 +485,6 @@ function startBusLocationTimer(routeCode, color) {
         }
     });
 
-    // update the floating route timer
     const floatingTimer = document.getElementById(`route-timer-${routeCode}`);
     if (floatingTimer) {
         const progressCircle = floatingTimer.querySelector(".route-timer-progress");
@@ -867,7 +857,6 @@ clearRouteButton.addEventListener('click', (e) => {
     e.stopPropagation();
     if (plottedRoutes.length === 0 || isClearing) return;
 
-    // toggle logic
     if (deletePopup.classList.contains('visible')) {
         deletePopup.classList.remove('visible');
         return;
@@ -875,27 +864,23 @@ clearRouteButton.addEventListener('click', (e) => {
 
     manageOpenPanels('delete');
 
-    // position the popup
     const btnRect = clearRouteButton.getBoundingClientRect();
     deletePopup.style.top = `${btnRect.top}px`;
     deletePopup.style.left = `${btnRect.right + 10}px`;
 
-    // reset elements
     deleteCyanBtn.style.display = 'none';
     deleteGreenBtn.style.display = 'none';
     deleteAllBtn.style.display = 'none';
 
-    // setup cyan route row
     const cyanRoute = plottedRoutes.find(r => r.color === 'cyan');
     if (cyanRoute) {
         deleteCyanBtn.style.display = 'flex';
-        // update text
         deleteCyanBtn.querySelector('.delete-route-id').textContent = cyanRoute.lineID;
         deleteCyanBtn.querySelector('.delete-route-descr').textContent = cyanRoute.routeDescr;
 
-        // handle delete click on the button on the right
+        // cloned to drop whatever listener the last time this popup opened
+        // attached, instead of them piling up on every open
         const actionBtn = deleteCyanBtn.querySelector('.route-delete-action');
-        // remove old listeners by cloning
         const newBtn = actionBtn.cloneNode(true);
         actionBtn.parentNode.replaceChild(newBtn, actionBtn);
 
@@ -906,17 +891,13 @@ clearRouteButton.addEventListener('click', (e) => {
         };
     }
 
-    // setup green route row
     const greenRoute = plottedRoutes.find(r => r.color === 'green');
     if (greenRoute) {
         deleteGreenBtn.style.display = 'flex';
-        // update text
         deleteGreenBtn.querySelector('.delete-route-id').textContent = greenRoute.lineID;
         deleteGreenBtn.querySelector('.delete-route-descr').textContent = greenRoute.routeDescr;
 
-        // handle delete click
         const actionBtn = deleteGreenBtn.querySelector('.route-delete-action');
-        // remove old listeners by cloning
         const newBtn = actionBtn.cloneNode(true);
         actionBtn.parentNode.replaceChild(newBtn, actionBtn);
 
@@ -927,7 +908,6 @@ clearRouteButton.addEventListener('click', (e) => {
         };
     }
 
-    // setup delete both
     if (plottedRoutes.length > 1) {
         deleteAllBtn.style.display = 'block';
     }

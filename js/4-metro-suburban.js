@@ -344,7 +344,7 @@ function renderRouteStop(stop, isThisStation, isChasingSegment, avgDelay = 0) {
 }
 
 // a delay picked up early doesn't always stick - a driver can claw time
-// back over the trip, so this is used to estimate upcoming stops
+// back over the trip, hence the recency-weighted estimate below
 function getStopDelayMinutes(stop) {
   const time = stop.role === 'origin' ? stop.scheduledDeparture : stop.scheduledArrival;
   const actual = stop.role === 'origin' ? stop.actualDeparture : stop.actualArrival;
@@ -352,10 +352,7 @@ function getStopDelayMinutes(stop) {
   return diffMinutes(time, actual);
 }
 
-// a flat average lets one early outlier (e.g. a late departure) dominate
-// the estimate long after the driver has caught back up - weight each
-// passed stop's delay by recency instead, so the most recently passed
-// stop counts full weight and older ones fade out exponentially
+// used for smoothening the expected delays of trains
 const DELAY_RECENCY_DECAY = 0.6;
 
 function computeAverageRouteDelay(route) {
@@ -1512,6 +1509,21 @@ function positionLiveTrainSheet() {
   const top = openPanel.getBoundingClientRect().bottom + gap;
   liveTrainPanel.style.top = `${top}px`;
   liveTrainPanel.style.maxHeight = `calc(100vh - ${top}px - ${gap}px)`;
+}
+
+function repositionLiveTrainSheetIfVisible() {
+  if (liveTrainPanel.classList.contains('visible')) positionLiveTrainSheet();
+}
+LIVE_TRAIN_DEMOTABLE_PANELS.forEach((panel) => {
+  if (!panel) return;
+  new MutationObserver(repositionLiveTrainSheetIfVisible).observe(panel, { attributes: true, attributeFilter: ['class'] });
+});
+
+if (typeof ResizeObserver !== 'undefined') {
+  const liveTrainSheetResizeObserver = new ResizeObserver(repositionLiveTrainSheetIfVisible);
+  LIVE_TRAIN_DEMOTABLE_PANELS.forEach((panel) => {
+    if (panel) liveTrainSheetResizeObserver.observe(panel);
+  });
 }
 
 // redraws one marker's sonar ring on/off for the sheet's current train -

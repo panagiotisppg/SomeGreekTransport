@@ -36,6 +36,12 @@ const CITY_REGISTRY = [
   // (no api gives route->line directly), validated against live ground truth
   { id: 'kalamata', name: 'Kalamata', lat: 37.0312, lng: 22.1163, source: 'citybus', cityId: 'kalamata', liveSubdomain: 'kalamata' },
   { id: 'karditsa', name: 'Karditsa', lat: 39.3593, lng: 21.9106, source: 'citybus', cityId: 'karditsa', liveSubdomain: 'karditsa' },
+  // oseth (thessaloniki) is its own api, not citybus.gr/mybus.gr - unlike
+  // those its stop timetable endpoint already returns live+scheduled
+  // trips merged for every line in one call, so it skips mergeCityArrivals
+  // entirely (see refreshCityLiveArrivals). route polylines are a real oseth
+  // feature too (route/info returns a lineString) but arent wired up yet
+  { id: 'thessaloniki', name: 'Thessaloniki', lat: 40.6401, lng: 22.9444, source: 'oseth' },
 ];
 
 // a bit further out than expected so theres room to zoom back out and
@@ -43,6 +49,7 @@ const CITY_REGISTRY = [
 const CITY_EXPAND_ZOOM = 11;
 const CITY_MYBUS_BASE = (subdomain) => `https://${subdomain}.mybus.gr`;
 const CITY_REST_BASE = 'https://rest.citybus.gr';
+const OSETH_BASE = 'https://oseth.com.gr/en/telematics-api';
 const CITY_STOP_RADIUS_EXPR = ['interpolate', ['linear'], ['zoom'], 12, 2, 14, 3, 16, 5, 18, 7];
 const CITY_STOP_RADIUS_HIGHLIGHT_EXPR = ['interpolate', ['linear'], ['zoom'], 12, 3, 14, 4.5, 16, 7, 18, 9];
 
@@ -65,6 +72,11 @@ CITY_REGISTRY.forEach((entry) => {
 let activeCityEntry = null;
 let activeCityStop = null;
 let cityLiveTimerId = null;
+// oseth's stop timetable already has the whole remaining day's trips per
+// line, so showCitySchedule reuses whatever arrivals last fetched instead
+// of hitting the api a second time - reset on stop change so a stale list
+// never gets attributed to a different stop
+let lastOsethTrips = [];
 // bigger dot on top of the tapped stop, same idea as athens' selectedStopMarker
 // but colored with the stop's own line color, not a plotted-route palette
 let citySelectedStopMarker = null;
@@ -205,6 +217,14 @@ async function fetchCityData(entry) {
     ]);
     return { stops, lines, lineByCode: new Map(lines.map((l) => [l.code, l])), routes };
   }
+  if (entry.source === 'oseth') {
+    const base = `data/cities/${entry.id}/`;
+    const [stopsFile, linesFile] = await Promise.all([
+      fetch(`${base}stops.json`).then((r) => r.json()),
+      fetch(`${base}lines.json`).then((r) => r.json()),
+    ]);
+    return { stops: stopsFile.stops, routesById: new Map(linesFile.data.routes.map((r) => [r.id, r])), routes: null };
+  }
   const url = `${PROXY_URL}${encodeURIComponent(`${CITY_MYBUS_BASE(entry.subdomain)}/api/stops-with-routes`)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`mybus stops fetch failed: ${res.status}`);
@@ -212,7 +232,7 @@ async function fetchCityData(entry) {
   return { stops, lines: null, lineByCode: null, routes: null };
 }
 
-// normalizes citybus and mybus stop shapes into one {code,name,lat,lng,lines} shape
+// normalizes citybus, mybus and oseth stop shapes into one {code,name,lat,lng,lines} shape
 function normalizeCityStop(entry, rawStop) {
   let lines;
   if (entry.source === 'citybus') {
@@ -220,6 +240,21 @@ function normalizeCityStop(entry, rawStop) {
       const l = entry.data.lineByCode.get(code);
       return { code, color: (l && l.color) || '#888', name: l ? l.name : code };
     });
+  } else if (entry.source === 'oseth') {
+    // a stop's routes[] lists every direction/shape variant separately (eg
+    // "01_7429_1_3" and "01_7429_2_3" are both just line 01) - grouped by
+    // shortName so the lines list/tab shows one row per real line, with every
+    // variant's route id kept around for showCitySchedule to filter against
+    const byShortName = new Map();
+    (rawStop.routes || []).forEach((routeId) => {
+      const r = entry.data.routesById.get(routeId);
+      const shortName = r ? r.shortName : routeId;
+      if (!byShortName.has(shortName)) {
+        byShortName.set(shortName, { code: shortName, color: (r && r.color) || '#888', name: r ? r.longName : routeId, routeIds: [] });
+      }
+      byShortName.get(shortName).routeIds.push(routeId);
+    });
+    lines = [...byShortName.values()];
   } else {
     lines = (rawStop.lineCodes || []).map((l) => ({ code: l.number, color: l.color || '#888', name: l.name || l.number }));
   }
@@ -331,8 +366,11 @@ function collapseCity(entry) {
     stopCityLiveTimer();
     cityStopPanel.classList.remove('visible');
     clearCitySelectedStopMarker();
+    clearRouteHighlightForEntry(entry);
     activeCityEntry = null;
     activeCityStop = null;
+    lastOsethTrips = [];
+    cityTimetableLoadedForStop = null;
   }
   clearCityLiveMarkers(entry);
 
@@ -375,9 +413,184 @@ function queryCityStopAt(point) {
   return stop ? { entry, stop } : null;
 }
 
+// ─── oseth route polylines (fetched per tapped stop, not the whole city) ───
+// oseth has no bundled shape data like citybus's routes.json - the only way
+// to get one is /route/{id}/info?shapeId=X, one call per shape. the city has
+// ~430 shapes total (see metadata.total_shapes), way too many to eager-load
+// on every expand, so this only ever fetches the handful serving whichever
+// stop is actually open right now
+let osethRouteSourceId = null;
+let osethRouteLayerId = null;
+let osethArrowLayerId = null;
+// full target coordinates for whatever's currently plotted - animateOsethRouteReveal
+// grows toward this, animateOsethRouteRemoval shrinks back away from it (always
+// from the full route, same simplification athens' own animateRouteDeletion
+// makes off route.points regardless of whether a reveal was mid-flight)
+let osethRouteFeatures = null;
+const OSETH_ROUTE_REVEAL_MS = 2200;
+const OSETH_ROUTE_REMOVAL_MS = 1800;
+
+// "LINESTRING (lng lat,lng lat,...)" -> [[lng,lat],...]
+function parseWktLineString(wkt) {
+  const inner = wkt.replace(/^LINESTRING\s*\(/i, '').replace(/\)\s*$/, '');
+  return inner.split(',').map((pair) => pair.trim().split(/\s+/).map(Number));
+}
+
+async function fetchOsethRouteShape(routeId, shapeId, color) {
+  const url = `${PROXY_URL}${encodeURIComponent(`${OSETH_BASE}/route/${routeId}/info?shapeId=${shapeId}&language=en`)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const wkt = data.data && data.data.shape && data.data.shape.lineString;
+    if (!wkt) return null;
+    return { color: (data.data.shape.color || color || '#888'), coords: parseWktLineString(wkt) };
+  } catch (err) {
+    return null;
+  }
+}
+
+function clearOsethRouteLayer(entry) {
+  const sourceId = osethRouteSourceId, lineLayerId = osethRouteLayerId, arrowLayerId = osethArrowLayerId, features = osethRouteFeatures;
+  osethRouteSourceId = null;
+  osethRouteLayerId = null;
+  osethArrowLayerId = null;
+  osethRouteFeatures = null;
+  // each plot gets a fresh id, so a shrink-out already in flight from the
+  // previous stop just keeps animating independently instead of colliding
+  // with whatever gets plotted next
+  if (sourceId && features && map.getSource(sourceId)) {
+    animateOsethRouteRemoval(sourceId, lineLayerId, arrowLayerId, features);
+  }
+  if (entry && entry.stopsLayerId && map.getLayer(entry.stopsLayerId)) {
+    map.setPaintProperty(entry.stopsLayerId, 'circle-opacity', 0.9);
+    map.setPaintProperty(entry.stopsLayerId, 'circle-radius', CITY_STOP_RADIUS_EXPR);
+    map.setPaintProperty(entry.stopsLayerId, 'circle-stroke-opacity', 1);
+  }
+}
+
+function animateOsethRouteRemoval(sourceId, lineLayerId, arrowLayerId, features, duration = OSETH_ROUTE_REMOVAL_MS) {
+  let startTime = null;
+  function step(timestamp) {
+    const source = map.getSource(sourceId);
+    if (!source) return; // already torn down some other way (eg a theme swap)
+    if (!startTime) startTime = timestamp;
+    const progress = Math.min((timestamp - startTime) / duration, 1);
+    const partial = features.map((f) => ({
+      ...f,
+      geometry: { type: 'LineString', coordinates: f.geometry.coordinates.slice(0, Math.max(2, Math.floor(f.geometry.coordinates.length * (1 - progress)))) },
+    }));
+    source.setData({ type: 'FeatureCollection', features: partial });
+    if (progress < 1) {
+      requestAnimationFrame(step);
+    } else {
+      if (map.getLayer(arrowLayerId)) map.removeLayer(arrowLayerId);
+      if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+// one shape per unique route id serving the stop (a route's first
+// headsign/shapeId stands in for the rest - fetching every direction and
+// weekday/weekend variant would multiply the request count for little gain)
+async function showOsethStopRoutes(entry, stop) {
+  clearOsethRouteLayer(entry);
+  const uniqueRouteIds = [...new Set(stop.lines.flatMap((l) => l.routeIds))];
+
+  // dims every stop not on these lines right away - this only needs data
+  // already in hand (entry.stopsByCode), so it doesn't wait on the polyline
+  // fetches below and still applies even if those fail or lag
+  if (entry.stopsLayerId && map.getLayer(entry.stopsLayerId)) {
+    const matchingCodes = [];
+    entry.stopsByCode.forEach((s, code) => {
+      if ((s.raw.routes || []).some((rid) => uniqueRouteIds.includes(rid))) matchingCodes.push(code);
+    });
+    const matchExpr = ['in', ['get', 'code'], ['literal', matchingCodes]];
+    map.setPaintProperty(entry.stopsLayerId, 'circle-opacity', ['case', matchExpr, 0.95, 0.25]);
+    map.setPaintProperty(entry.stopsLayerId, 'circle-radius', ['case', matchExpr, CITY_STOP_RADIUS_HIGHLIGHT_EXPR, CITY_STOP_RADIUS_EXPR]);
+    // the white outline stroke is always fully opaque regardless of fill -
+    // at these tiny radii it dominates the dot, so dimming just the fill
+    // barely reads as dimmed at all unless the stroke fades too
+    map.setPaintProperty(entry.stopsLayerId, 'circle-stroke-opacity', ['case', matchExpr, 1, 0.25]);
+  }
+
+  const shapes = (await Promise.all(uniqueRouteIds.map((rid) => {
+    const r = entry.data.routesById.get(rid);
+    const shapeId = r && r.tripHeadsigns && r.tripHeadsigns[0] && r.tripHeadsigns[0].shapeId;
+    return shapeId ? fetchOsethRouteShape(rid, shapeId, r.color) : Promise.resolve(null);
+  }))).filter(Boolean);
+  // the tapped stop may have moved on (or the panel closed) by the time all
+  // those fetches resolve - bail rather than draw a stale city's routes
+  if (activeCityEntry !== entry || activeCityStop !== stop || !shapes.length) return;
+
+  // same shared raster the athens plotted-route arrows use, keyed by the
+  // route's own hex color since oseth colors arent limited to a fixed palette
+  const features = shapes.map((s) => {
+    const arrowImageId = ensureRouteArrowImage(s.color.replace('#', ''), s.color);
+    return { type: 'Feature', properties: { color: s.color, arrowImageId }, geometry: { type: 'LineString', coordinates: s.coords } };
+  });
+  osethRouteSourceId = `oseth-route-${Date.now()}`;
+  osethRouteLayerId = `${osethRouteSourceId}-layer`;
+  osethArrowLayerId = `${osethRouteSourceId}-arrows`;
+  // starts as just each line's first point - animateOsethRouteReveal below
+  // grows them in, same draw-in technique athens' own route plotting uses
+  const startFeatures = features.map((f) => ({ ...f, geometry: { type: 'LineString', coordinates: f.geometry.coordinates.slice(0, 1) } }));
+  map.addSource(osethRouteSourceId, { type: 'geojson', data: { type: 'FeatureCollection', features: startFeatures } });
+  const beforeLayer = map.getLayer(entry.stopsLayerId) ? entry.stopsLayerId : undefined;
+  map.addLayer({
+    id: osethRouteLayerId,
+    type: 'line',
+    source: osethRouteSourceId,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-opacity': 0.85 },
+  }, beforeLayer);
+  map.addLayer({
+    id: osethArrowLayerId,
+    type: 'symbol',
+    source: osethRouteSourceId,
+    layout: {
+      'symbol-placement': 'line',
+      'symbol-spacing': 65,
+      'icon-image': ['get', 'arrowImageId'],
+      'icon-size': 0.55,
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+  }, beforeLayer);
+
+  osethRouteFeatures = features;
+  animateOsethRouteReveal(osethRouteSourceId, features);
+}
+
+// grows every plotted line from its first point out to full length together,
+// same requestAnimationFrame + progressive coordinate slice technique as
+// athens' own plotAnimatedRoute - each feature keeps its own point count so
+// a long and a short route both finish growing at the same moment
+function animateOsethRouteReveal(sourceId, features, duration = OSETH_ROUTE_REVEAL_MS) {
+  let startTime = null;
+  function step(timestamp) {
+    // bail if the layer got cleared or replaced by a newer plot mid-animation
+    if (sourceId !== osethRouteSourceId || !map.getSource(sourceId)) return;
+    if (!startTime) startTime = timestamp;
+    const progress = Math.min((timestamp - startTime) / duration, 1);
+    const partial = features.map((f) => ({
+      ...f,
+      geometry: { type: 'LineString', coordinates: f.geometry.coordinates.slice(0, Math.max(2, Math.floor(f.geometry.coordinates.length * progress))) },
+    }));
+    map.getSource(sourceId).setData({ type: 'FeatureCollection', features: partial });
+    if (progress < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
 // ─── route/sibling-stop highlighting on stop tap ───────────────────────────
 function highlightRoutesForStop(entry, stop) {
-  if (entry.source === 'citybus') {
+  if (entry.source === 'oseth') {
+    showOsethStopRoutes(entry, stop);
+  } else if (entry.source === 'citybus') {
     if (!entry.routeLayerId || !map.getLayer(entry.routeLayerId)) return;
     const routeCodes = stop.raw.routeCodes || [];
     if (!routeCodes.length) return;
@@ -395,7 +608,9 @@ function highlightRoutesForStop(entry, stop) {
 }
 
 function clearRouteHighlightForEntry(entry) {
-  if (entry.source === 'citybus') {
+  if (entry.source === 'oseth') {
+    clearOsethRouteLayer(entry);
+  } else if (entry.source === 'citybus') {
     if (entry.routeLayerId && map.getLayer(entry.routeLayerId)) {
       map.setPaintProperty(entry.routeLayerId, 'line-opacity', 0.55);
       map.setPaintProperty(entry.routeLayerId, 'line-width', 2);
@@ -488,10 +703,30 @@ async function fetchCityScheduledUpcoming(entry, stop) {
   }
 }
 
-function clearCityLiveMarkers(entry) {
-  entry.liveVehicleMarkers.forEach((info) => {
+const CITY_BUS_EXIT_STAGGER_MS = 70;
+const CITY_BUS_EXIT_FADE_MS = 280;
+
+function clearCityLiveMarkers(entry, animated = false) {
+  if (!animated) {
+    entry.liveVehicleMarkers.forEach((info) => {
+      if (info.animationId) cancelAnimationFrame(info.animationId);
+      info.marker.remove();
+    });
+    entry.liveVehicleMarkers.clear();
+    return;
+  }
+  // fades out in the reverse order they were added, each one staggered a
+  // beat after the last, instead of every bus just vanishing at once - opacity
+  // only, since the marker el's own transform is maplibre's positioning and
+  // overwriting it here would make the bus jump to the wrong spot first
+  [...entry.liveVehicleMarkers.values()].reverse().forEach((info, i) => {
     if (info.animationId) cancelAnimationFrame(info.animationId);
-    info.marker.remove();
+    const el = info.marker.getElement();
+    setTimeout(() => {
+      el.style.transition = `opacity ${CITY_BUS_EXIT_FADE_MS}ms ease`;
+      el.style.opacity = '0';
+      setTimeout(() => info.marker.remove(), CITY_BUS_EXIT_FADE_MS);
+    }, i * CITY_BUS_EXIT_STAGGER_MS);
   });
   entry.liveVehicleMarkers.clear();
 }
@@ -597,12 +832,9 @@ function updateCityLiveMarkers(entry, liveRows) {
   });
 }
 
-function renderCityArrivals(entry, stop, vehicles, scheduledTrips) {
-  const rows = mergeCityArrivals(vehicles, scheduledTrips).map((r) => {
-    const line = stop.lines.find((l) => l.code === r.lineCode);
-    return { ...r, color: r.color || (line ? line.color : '#888'), lineName: r.routeName || (line ? line.name : '') };
-  });
-
+// shared by every source's own row-shaping step above - {isLive, lineCode,
+// lineName, color, etaText, vehicleCode, lat, lng}
+function renderCityArrivalRows(entry, rows) {
   updateCityLiveMarkers(entry, rows.filter((r) => r.isLive && r.lat != null && r.lng != null));
 
   if (!rows.length) {
@@ -614,9 +846,63 @@ function renderCityArrivals(entry, stop, vehicles, scheduledTrips) {
   rows.forEach((r) => {
     const row = document.createElement('div');
     row.className = 'arrival-row';
-    row.innerHTML = `<div class="arrival-lineid" style="background-color:${r.color}"><span class="arrival-status-dot ${r.isLive ? 'live' : 'scheduled'}" title="${r.isLive ? 'Live' : 'Scheduled'}"></span><span class="lineid-text">${r.lineCode}</span></div><div class="arrival-descr">${r.lineName}</div><div class="arrival-right-content"><div class="arrival-time"><span class="arrival-time-min">${r.etaText}</span></div></div>`;
+    row.innerHTML = `<div class="arrival-lineid" style="background-color:${r.color}"><button class="arrival-info-btn" title="Line info">i</button><span class="arrival-status-dot ${r.isLive ? 'live' : 'scheduled'}" title="${r.isLive ? 'Live' : 'Scheduled'}"></span><span class="lineid-text">${r.lineCode}</span></div><div class="arrival-descr">${r.lineName}</div><div class="arrival-right-content"><div class="arrival-time"><span class="arrival-time-min">${r.etaText}</span></div></div>`;
+    const infoBtn = row.querySelector('.arrival-info-btn');
+    // reuses the lines array already built when the panel opened, and the
+    // same shared #schedule-panel every source (citybus/mybus/oseth) already
+    // jumps to from the Lines tab
+    infoBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const line = activeCityStop && activeCityStop.lines.find((l) => l.code === r.lineCode);
+      if (line) showCitySchedule(entry, line);
+    });
     cityStopArrivals.appendChild(row);
   });
+}
+
+function renderCityArrivals(entry, stop, vehicles, scheduledTrips) {
+  const rows = mergeCityArrivals(vehicles, scheduledTrips).map((r) => {
+    const line = stop.lines.find((l) => l.code === r.lineCode);
+    return { ...r, color: r.color || (line ? line.color : '#888'), lineName: r.routeName || (line ? line.name : '') };
+  });
+  renderCityArrivalRows(entry, rows);
+}
+
+// oseth's own stop timetable already merges live + scheduled trips for
+// every line serving the stop into one sorted list, so unlike citybus/mybus
+// there's no separate live-vehicles fetch or mergeCityArrivals stitching
+// needed here - just reshape its trips into the same row shape
+function osethDateParam(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function osethMinutesFromClock(timeStr) {
+  if (!timeStr) return 999;
+  const [h, m] = timeStr.split(':').map(Number);
+  const now = new Date();
+  return (h * 60 + m) - (now.getHours() * 60 + now.getMinutes());
+}
+async function fetchOsethStopTimetable(stop) {
+  const url = `${PROXY_URL}${encodeURIComponent(`${OSETH_BASE}/stop/${stop.code}/timetable?language=en&date=${encodeURIComponent(osethDateParam(new Date()))}`)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`oseth timetable fetch failed: ${res.status}`);
+  const data = await res.json();
+  return (data.data && data.data.trips) || [];
+}
+function osethTripToRow(trip) {
+  const isLive = !!trip.monitored && trip.vehicle;
+  const minutesFromNow = isLive && trip.arrivalInMinutes != null ? trip.arrivalInMinutes : osethMinutesFromClock(trip.arrivalTime || trip.departureTime);
+  return {
+    isLive: !!isLive,
+    lineCode: (trip.route && trip.route.shortName) || '?',
+    lineName: trip.headsign || (trip.route && trip.route.longName) || '',
+    color: (trip.route && trip.route.color) || '#888',
+    minutesFromNow,
+    etaText: `${minutesFromNow}'`,
+    vehicleCode: isLive ? `oseth-${trip.id}` : null,
+    lat: isLive ? trip.vehicle.latitude : null,
+    lng: isLive ? trip.vehicle.longitude : null,
+  };
 }
 
 async function refreshCityLiveArrivals() {
@@ -627,6 +913,21 @@ async function refreshCityLiveArrivals() {
     return;
   }
   try {
+    if (activeCityEntry.source === 'oseth') {
+      const trips = await fetchOsethStopTimetable(activeCityStop);
+      if (!activeCityEntry || !activeCityStop) return; // panel closed mid-fetch
+      lastOsethTrips = trips;
+      // the timetable covers the whole day, not just what's left of it - a
+      // live trip's arrivalInMinutes is already correct regardless, but a
+      // plain scheduled one needs already-departed rows dropped or they show
+      // up as huge negative times
+      const rows = trips.map(osethTripToRow)
+        .filter((r) => r.isLive || r.minutesFromNow >= 0)
+        .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
+        .slice(0, CITY_UPCOMING_TRIPS_LIMIT);
+      renderCityArrivalRows(activeCityEntry, rows);
+      return;
+    }
     // sporades bundles live+scheduled in one call - fetch it once instead of
     // hitting fetchCityLiveVehicles/fetchCityScheduledUpcoming separately
     const [vehicles, scheduled] = activeCityEntry.liveSubdomain
@@ -672,16 +973,76 @@ function stopCityLiveTimer() {
 
 // ─── stop panel ─────────────────────────────────────────────────────────────
 function switchCityTab(tabName) {
-  if (tabName === 'arrivals') {
-    cityTabArrivals.classList.add('active');
-    cityStopArrivals.classList.add('active');
-    cityTabLines.classList.remove('active');
-    cityStopLinesContent.classList.remove('active');
-  } else {
-    cityTabLines.classList.add('active');
-    cityStopLinesContent.classList.add('active');
-    cityTabArrivals.classList.remove('active');
-    cityStopArrivals.classList.remove('active');
+  cityTabArrivals.classList.toggle('active', tabName === 'arrivals');
+  cityStopArrivals.classList.toggle('active', tabName === 'arrivals');
+  cityTabTimetable.classList.toggle('active', tabName === 'timetable');
+  cityStopTimetableContent.classList.toggle('active', tabName === 'timetable');
+  cityTabLines.classList.toggle('active', tabName === 'lines');
+  cityStopLinesContent.classList.toggle('active', tabName === 'lines');
+  if (tabName === 'timetable') loadCityTimetableTab();
+}
+
+// full remaining-day list, not the arrivals tab's live-merged/capped-to-8
+// view - loaded once per stop open (repeat tab clicks just show the cached
+// render) since unlike arrivals this is meant as a static reference, not
+// something that needs to track live position changes every 10s
+let cityTimetableLoadedForStop = null;
+
+function renderCityTimetableRows(rows) {
+  if (!rows.length) {
+    cityStopTimetableContent.innerHTML = '<div class="info-message">No more departures today.</div>';
+    return;
+  }
+  cityStopTimetableContent.innerHTML = '';
+  rows.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'arrival-row';
+    row.innerHTML = `<div class="arrival-lineid" style="background-color:${r.color}"><span class="arrival-status-dot ${r.isLive ? 'live' : 'scheduled'}" title="${r.isLive ? 'Live' : 'Scheduled'}"></span><span class="lineid-text">${r.lineCode}</span></div><div class="arrival-descr">${r.lineName}</div><div class="arrival-right-content"><div class="arrival-time"><span class="arrival-time-min">${r.etaText}</span></div></div>`;
+    cityStopTimetableContent.appendChild(row);
+  });
+}
+
+async function loadCityTimetableTab() {
+  if (!activeCityEntry || !activeCityStop) return;
+  if (cityTimetableLoadedForStop === activeCityStop) return;
+  cityTimetableLoadedForStop = activeCityStop;
+
+  if (!dataFeaturesEnabled.buses) {
+    cityStopTimetableContent.innerHTML = `<div class="info-message">${dataOffMessage('Bus data')}</div>`;
+    return;
+  }
+  showLoadingUI(cityStopTimetableContent, 'Loading timetable...');
+
+  const entry = activeCityEntry, stop = activeCityStop;
+  try {
+    if (entry.source === 'oseth') {
+      const trips = lastOsethTrips.length ? lastOsethTrips : await fetchOsethStopTimetable(stop);
+      lastOsethTrips = trips;
+      if (activeCityEntry !== entry || activeCityStop !== stop) return;
+      renderCityTimetableRows(trips.map(osethTripToRow).sort((a, b) => a.minutesFromNow - b.minutesFromNow));
+      return;
+    }
+    if (entry.liveSubdomain) {
+      // mybus has no per-stop full-day schedule endpoint, only the near-term
+      // eta list arrivals already shows - nothing more to surface here
+      cityStopTimetableContent.innerHTML = '<div class="info-message">Full timetable isn\'t available for this city - Arrivals already shows near-term departures.</div>';
+      return;
+    }
+    if (entry.source === 'citybus') {
+      const trips = await fetchCityScheduledUpcoming(entry, stop);
+      if (activeCityEntry !== entry || activeCityStop !== stop) return;
+      renderCityTimetableRows(trips.map((t) => ({
+        isLive: false, lineCode: t.lineCode, lineName: t.routeName || '', color: t.lineColor || '#888',
+        minutesFromNow: t.minutesFromNow, etaText: `${t.minutesFromNow}'`,
+      })));
+      return;
+    }
+    cityStopTimetableContent.innerHTML = '<div class="info-message">Full timetable isn\'t available for this city.</div>';
+  } catch (err) {
+    console.error('Failed to load city timetable:', err);
+    if (activeCityEntry === entry && activeCityStop === stop) {
+      cityStopTimetableContent.innerHTML = '<div class="info-message">Could not load timetable.</div>';
+    }
   }
 }
 
@@ -705,6 +1066,8 @@ async function showCityStopInfo(entry, stop) {
 
   activeCityEntry = entry;
   activeCityStop = stop;
+  lastOsethTrips = [];
+  cityTimetableLoadedForStop = null;
   switchCityTab('arrivals');
   setCitySelectedStopMarker(stop);
 
@@ -738,11 +1101,13 @@ cityStopClose.addEventListener('click', () => {
   stopCityLiveTimer();
   if (activeCityEntry) {
     clearRouteHighlightForEntry(activeCityEntry);
-    clearCityLiveMarkers(activeCityEntry);
+    clearCityLiveMarkers(activeCityEntry, true);
   }
   clearCitySelectedStopMarker();
   activeCityEntry = null;
   activeCityStop = null;
+  lastOsethTrips = [];
+  cityTimetableLoadedForStop = null;
   clearDataNeeded('buses');
 });
 
@@ -753,6 +1118,7 @@ cityStopRefresh.addEventListener('click', () => {
 });
 
 cityTabArrivals.addEventListener('click', () => switchCityTab('arrivals'));
+cityTabTimetable.addEventListener('click', () => switchCityTab('timetable'));
 cityTabLines.addEventListener('click', () => switchCityTab('lines'));
 
 // ─── schedule (reuses the shared #schedule-panel) ──────────────────────────
@@ -811,7 +1177,13 @@ async function showCitySchedule(entry, line) {
   const day = (new Date().getDay() + 6) % 7;
   try {
     let trips;
-    if (entry.liveSubdomain) {
+    if (entry.source === 'oseth') {
+      // no separate schedule endpoint needed - lastOsethTrips already has
+      // the whole remaining day, just keep this line's own departures from it
+      trips = lastOsethTrips
+        .filter((t) => t.route && t.route.shortName === line.code)
+        .map((t) => ({ time: t.departureTime || t.arrivalTime }));
+    } else if (entry.liveSubdomain) {
       // schedule is keyed by routeCode not lineCode - fetch every route code
       // serving this stop, then keep just this line's departures
       const stopRouteCodes = activeCityStop.raw.routeCodes || [];

@@ -101,8 +101,10 @@ const cityStopAutoRefreshContainer = document.getElementById('city-stop-auto-ref
 const cityStopTimerProgress = document.getElementById('city-stop-timer-progress');
 const cityStopTimerText = document.getElementById('city-stop-timer-text');
 const cityTabArrivals = document.getElementById('city-tab-arrivals');
+const cityTabTimetable = document.getElementById('city-tab-timetable');
 const cityTabLines = document.getElementById('city-tab-lines');
 const cityStopArrivals = document.getElementById('city-stop-arrivals');
+const cityStopTimetableContent = document.getElementById('city-stop-timetable-content');
 const cityStopLinesContent = document.getElementById('city-stop-lines-content');
 
 const dataUsageButton = document.getElementById('data-usage-button');

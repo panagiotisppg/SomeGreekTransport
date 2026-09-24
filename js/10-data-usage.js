@@ -29,7 +29,7 @@ function classifyDataUsageUrl(url) {
     try { target = decodeURIComponent(url.slice(PROXY_URL.length)); } catch (err) { target = url; }
   }
   if (target.includes('railway.gov.gr')) return 'trains';
-  if (target.includes('telematics.oasa.gr') || target.includes('citybus.gr') || target.includes('mybus.gr')) return 'buses';
+  if (target.includes('telematics.oasa.gr') || target.includes('citybus.gr') || target.includes('mybus.gr') || target.includes('oseth.com.gr')) return 'buses';
   if (target.includes('olp.gr')) return 'ports';
   return null;
 }
