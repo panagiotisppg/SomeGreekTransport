@@ -78,6 +78,11 @@ function routeLineOpacityExpr() {
   return ["interpolate", ["linear"], ["zoom"], 8, 0, 18, 0.8];
 }
 
+// flyTo zoom for a selected stop, lower on desktop widths
+function getStopFocusZoom() {
+  return window.innerWidth > 768 ? 16 : 17;
+}
+
 function getLabelZoomThreshold() {
   return window.innerWidth > 768 ? desktopLabelZoomThreshold : mobileLabelZoomThreshold;
 }

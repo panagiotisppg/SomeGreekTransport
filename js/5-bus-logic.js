@@ -72,7 +72,7 @@ function clearPlottedStopMarkers() {
 // bulk stops layer is filtered out under these markers, so they need their
 // own click handler - looks up mergedStopsGeoJSON by StopCode for the canonical property casing
 function openStopInfoFromPlottedMarker(stopData, lng, lat) {
-  map.flyTo({ center: [lng, lat], zoom: 17, duration: 750 });
+  map.flyTo({ center: [lng, lat], zoom: getStopFocusZoom(), duration: 750 });
   if (selectedStopMarker) selectedStopMarker.remove();
   const style = getSelectedStopStyle();
   selectedStopMarker = new maplibregl.Marker({ element: createDotMarkerElement(style.radius * 2, style.fillColor, { strokeWidth: style.weight }) })
@@ -712,6 +712,7 @@ async function showStopInfo(stopProperties) {
 }
 
 async function fetchAndDisplayArrivals(arrivalsUrl) {
+  const stopKey = (decodeURIComponent(arrivalsUrl).match(/p1=([^&]+)/) || [])[1] || arrivalsUrl;
   if (!dataFeaturesEnabled.buses) {
     showNoArrivalsUI(arrivalsContent, dataOffMessage('Bus data'));
     markDataNeeded('buses');
@@ -782,9 +783,11 @@ async function fetchAndDisplayArrivals(arrivalsUrl) {
       showNoArrivalsUI(arrivalsContent, "No live arrivals at the moment.");
       startTimer();
     }
+    markArrivalsUpdated(arrivalsContent, stopKey);
   } catch (error) {
     console.error("Arrivals fetch failed:", error);
     showNoArrivalsUI(arrivalsContent, "Could not get live arrivals.");
+    showLastArrivalsUpdate(arrivalsContent, stopKey);
   } finally {
     updateArrivalsUIState();
     plottedRoutes.forEach((route) => {

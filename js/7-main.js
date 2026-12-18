@@ -152,25 +152,30 @@ function queryStopAt(point) {
 }
 
 function registerStopLayerInteractions() {
-  const stopHoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'stop-label-popup' });
+  // positioned at the stop's coordinates, anchored above the dot
+  const stopHoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'stop-label-popup', anchor: 'bottom' });
   map.on('mousemove', (e) => {
     const zoom = map.getZoom();
     if (zoom < clickableStopZoomThreshold || zoom >= getLabelZoomThreshold()) { stopHoverPopup.remove(); return; }
     const feature = queryStopAt(e.point);
     if (!feature) { map.getCanvas().style.cursor = ''; stopHoverPopup.remove(); return; }
     map.getCanvas().style.cursor = 'pointer';
-    stopHoverPopup.setLngLat(e.lngLat).setHTML(`<span class="stop-label">${feature.properties.stop_descr}</span>`).addTo(map);
+    // dot radius from stopRadiusExpr's curve, plus a 3px gap
+    const radius = Math.min(8, Math.max(2, zoom - 11));
+    stopHoverPopup.setOffset(radius + 3).setLngLat(feature.geometry.coordinates).setHTML(`<span class="stop-label">${feature.properties.stop_descr}</span>`).addTo(map);
   });
   map.on('click', (e) => {
     if (map.getZoom() < clickableStopZoomThreshold) return;
     const feature = queryStopAt(e.point);
     if (!feature) return;
     stopHoverPopup.remove();
-    map.flyTo({ center: e.lngLat, zoom: 17, duration: 750 });
+    // stop's own coordinates rather than the click point
+    const stopLngLat = feature.geometry.coordinates;
+    map.flyTo({ center: stopLngLat, zoom: getStopFocusZoom(), duration: 750 });
     if (selectedStopMarker) selectedStopMarker.remove();
     const style = getSelectedStopStyle();
     selectedStopMarker = new maplibregl.Marker({ element: createDotMarkerElement(style.radius * 2, style.fillColor, { strokeWidth: style.weight }) })
-      .setLngLat(e.lngLat)
+      .setLngLat(stopLngLat)
       .addTo(map);
     const stopProps = { ...feature.properties };
     if (stopStreetmap.has(stopProps.StopCode)) {

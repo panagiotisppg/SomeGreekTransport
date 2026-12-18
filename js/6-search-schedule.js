@@ -539,7 +539,7 @@ function renderSearchResults(results, type) {
           if (selectedStopMarker) selectedStopMarker.remove();
           if (selectedHeadingMarker) selectedHeadingMarker.remove();
           const lngLat = item.geometry.coordinates;
-          map.flyTo({ center: lngLat, zoom: 17, duration: 750 });
+          map.flyTo({ center: lngLat, zoom: getStopFocusZoom(), duration: 750 });
           const stopProps = item.properties;
           stopProps.stop_street = street;
           currentStopProperties = stopProps;
@@ -596,13 +596,10 @@ scheduleClose.addEventListener("click", () => {
 function updateButtonPosition() {
   setTimeout(() => {
     if (window.innerWidth > 768) {
+      // fixed position on desktop
       customControlsContainer.style.top = "12px";
-      if (schedulePanel.classList.contains('visible')) {
-        customControlsContainer.style.left = '370px';
-      } else {
-        customControlsContainer.style.left = '10px';
-      }
-      return; 
+      customControlsContainer.style.left = '10px';
+      return;
     }
     if (searchResultsContainer.classList.contains("visible") && searchResultsContainer.offsetHeight > 0) {
       const resultsRect = searchResultsContainer.getBoundingClientRect();

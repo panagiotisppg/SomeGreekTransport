@@ -926,6 +926,7 @@ async function refreshCityLiveArrivals() {
         .sort((a, b) => a.minutesFromNow - b.minutesFromNow)
         .slice(0, CITY_UPCOMING_TRIPS_LIMIT);
       renderCityArrivalRows(activeCityEntry, rows);
+      markArrivalsUpdated(cityStopArrivals, cityArrivalsKey());
       return;
     }
     // sporades bundles live+scheduled in one call - fetch it once instead of
@@ -936,11 +937,18 @@ async function refreshCityLiveArrivals() {
           fetchCityLiveVehicles(activeCityEntry, activeCityStop),
           fetchCityScheduledUpcoming(activeCityEntry, activeCityStop),
         ]);
-    if (activeCityEntry && activeCityStop) renderCityArrivals(activeCityEntry, activeCityStop, vehicles, scheduled);
+    if (activeCityEntry && activeCityStop) {
+      renderCityArrivals(activeCityEntry, activeCityStop, vehicles, scheduled);
+      markArrivalsUpdated(cityStopArrivals, cityArrivalsKey());
+    }
   } catch (err) {
     console.error('Failed to load city live vehicles:', err);
     showNoArrivalsUI(cityStopArrivals, 'Could not get live arrivals.');
+    if (activeCityEntry && activeCityStop) showLastArrivalsUpdate(cityStopArrivals, cityArrivalsKey());
   }
+}
+function cityArrivalsKey() {
+  return `${activeCityEntry.id}:${activeCityStop.code}`;
 }
 
 // faster than athens' 30s refresh - a smaller per-stop endpoint and the

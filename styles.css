@@ -885,6 +885,15 @@ input[type="text"] {
     width: 100%;
 }
 
+/* small centered footer line below a list */
+.arrivals-last-update {
+    font-size: 10px;
+    color: var(--text-3);
+    text-align: center;
+    padding: 8px 0 2px;
+    font-variant-numeric: tabular-nums;
+}
+
 .loader-container {
     width: 100%;
     display: flex;
@@ -900,14 +909,16 @@ input[type="text"] {
 .loader-text { font-size: 13px; color: var(--text-2); flex-shrink: 0; }
 
 /* ─── schedule panel ──────────────────────────────────────────────────────── */
+/* left offset = controls column (12px + 36px button + 12px gap) */
 #schedule-panel {
     top: 68px;
-    left: 12px;
+    left: 60px;
     width: 355px;
+    max-width: calc(100% - 72px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transform: translateX(-110%);
+    transform: translateX(calc(-100% - 72px));
     opacity: 0;
     pointer-events: none;
 }
@@ -2354,15 +2365,22 @@ input[type="text"] {
     pointer-events: auto;
 }
 
+/* desktop: left side panel, offset past the controls column
+   (12px + 36px button + 12px gap) */
 @media (min-width: 769px) {
     #train-timetable-panel {
-        left: 50%;
+        top: 68px;
+        bottom: 12px;
+        left: 60px;
         right: auto;
-        width: 100%;
-        max-width: 900px;
-        transform: translate(-50%, 100%);
+        width: 440px;
+        max-width: calc(100% - 72px);
+        height: auto;
+        max-height: none;
+        border-radius: var(--r-lg);
+        transform: translateX(calc(-100% - 72px));
     }
-    #train-timetable-panel.visible { transform: translate(-50%, 0); }
+    #train-timetable-panel.visible { transform: translateX(0); }
 }
 
 #train-timetable-header {
@@ -3430,6 +3448,7 @@ input:checked + .slider:before { transform: translateX(20px); }
    labels (js/5-bus-logic.js) - both plain floating text with no bubble */
 .stop-label-popup .maplibregl-popup-tip { display: none; }
 .stop-label-popup .maplibregl-popup-content {
+    pointer-events: none;
     background: transparent;
     box-shadow: none;
     padding: 0;
@@ -3465,6 +3484,10 @@ input:checked + .slider:before { transform: translateX(20px); }
 }
 
 /* ─── bus popup map ─────────────────────────────────────────────────────── */
+/* above stop dot markers (z-index:1) and bus markers (z-index:5) */
+.maplibregl-popup.bus-popup,
+.maplibregl-popup.live-train-tooltip-wrapper { z-index: 6; }
+
 .bus-popup .maplibregl-popup-content {
     background: rgba(15, 23, 42, 0.93);
     color: #f1f5f9;

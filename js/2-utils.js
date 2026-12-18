@@ -36,6 +36,23 @@ function showFinalError(container, message) {
   container.innerHTML = `<div class="info-message">${message}</div>`;
 }
 
+// stores the last successful load time per container and renders it as a
+// footer, only when the stored key matches the given one
+const lastArrivalsUpdate = new Map(); // container -> { key, time }
+function markArrivalsUpdated(container, key) {
+  lastArrivalsUpdate.set(container, { key, time: new Date() });
+  showLastArrivalsUpdate(container, key);
+}
+function showLastArrivalsUpdate(container, key) {
+  const existing = container.querySelector(':scope > .arrivals-last-update');
+  const rec = lastArrivalsUpdate.get(container);
+  if (!rec || rec.key !== key) { if (existing) existing.remove(); return; }
+  const el = existing || document.createElement('div');
+  el.className = 'arrivals-last-update';
+  el.textContent = `Last update: ${rec.time.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  container.appendChild(el); // moves it to the end if it already exists
+}
+
 function showNoArrivalsUI(container, message) {
   const noBusSvg = `<svg viewBox="0 0 64 64"><g fill="none" stroke="#bbb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 48 V 24 C 12 21, 14 19, 17 19 H 47 C 50 19, 52 21, 52 24 V 48 H 12 Z"></path><path d="M12 25 H 42"></path><path d="M12 35 H 42"></path><path d="M22 35 V 25"></path><path d="M32 35 V 25"></path><path d="M42 35 V 25"></path><circle fill="#bbb" cx="20" cy="48" r="4"></circle><circle fill="#bbb" cx="44" cy="48" r="4"></circle><line x1="56" y1="8" x2="8" y2="56"></line></g></svg>`;
   container.innerHTML = `<div class="no-arrivals-container"><div class="no-arrivals-icon">${noBusSvg}</div><div class="info-message">${message}</div></div>`;

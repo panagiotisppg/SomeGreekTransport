@@ -665,12 +665,14 @@ async function fetchAndRenderSuburbanArrivals(properties, isInitialLoad) {
 
     currentSuburbanTrainEvents = merged;
     renderSuburbanTrainList(isInitialLoad);
+    markArrivalsUpdated(contentArea, govIds.join(','));
   } catch (error) {
     console.error(`Failed to fetch railway data for "${properties.name}":`, error);
     // keep showing old data on a failed background refresh instead of wiping the view and just retry next tick
     if (isInitialLoad) {
       currentSuburbanTrainEvents = [];
       showFinalError(contentArea, 'Could not load live rail data.');
+      showLastArrivalsUpdate(contentArea, govIds.join(','));
     }
   } finally {
     startSuburbanTimer();
@@ -1041,6 +1043,10 @@ document.querySelectorAll('input[name="suburban-filter"]').forEach((radio) => {
   radio.addEventListener('change', (e) => {
     suburbanShowAllTrains = e.target.value === 'all';
     renderSuburbanTrainList();
+    // re-render may replace the content, so re-add the footer
+    if (currentSuburbanProperties) {
+      showLastArrivalsUpdate(document.getElementById('suburban-station-content'), (currentSuburbanProperties.govIds || []).join(','));
+    }
   });
 });
 
