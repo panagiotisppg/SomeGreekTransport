@@ -1081,6 +1081,7 @@ async function showCityStopInfo(entry, stop) {
 
   cityStopTitle.textContent = stop.name;
   cityStopPanel.classList.add('visible');
+  if (typeof syncFavHearts === 'function') syncFavHearts();
 
   cityStopLinesContent.innerHTML = '';
   stop.lines.forEach((line) => {
@@ -1169,7 +1170,9 @@ async function showCitySchedule(entry, line) {
   schedulePanel.classList.add('visible');
   scheduleLoadingOverlay.classList.add('visible');
   scheduleProgressBar.style.width = '0%';
-  scheduleTitle.innerHTML = `<div class="line-id-pill" style="background-color:${line.color}">${line.code}</div><span>${line.name}</span>`;
+  currentScheduleLine = { type: 'cityline', entry, stop: activeCityStop, line };
+  scheduleTitle.innerHTML = `<div class="line-id-pill" style="background-color:${line.color}">${line.code}</div>${favHeartButtonHtml('cityline')}<span>${line.name}</span>`;
+  syncFavHearts();
   scheduleRoutesTitle.textContent = '';
   scheduleRoutesList.innerHTML = '';
   goTimesSection.style.display = 'block';

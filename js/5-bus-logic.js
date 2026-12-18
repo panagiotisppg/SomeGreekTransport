@@ -610,6 +610,7 @@ async function showStopInfo(stopProperties) {
   schedulePanel.classList.remove("visible");
   stopTimer();
   switchToTab("arrivals");
+  if (typeof syncFavHearts === 'function') syncFavHearts();
   stopInfoTitle.innerHTML = '';
   const titleText = document.createElement('span');
   titleText.className = 'stop-info-title-text';

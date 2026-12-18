@@ -53,6 +53,8 @@
     --schedule-scrim: rgba(255, 255, 255, 0.92);
 
     --stop-label-color: #1e3a5f;
+
+    --fav-pink: #f43f5e;
 }
 
 /* ─── design tokens dark ──────────────────────────────────────────────────── */
@@ -456,7 +458,8 @@ input[type="text"] {
 #ferry-station-panel,
 #city-stop-panel,
 #live-train-panel,
-#train-timetable-panel {
+#train-timetable-panel,
+#favourites-panel {
     background: var(--surface);
     backdrop-filter: var(--blur);
     -webkit-backdrop-filter: var(--blur);
@@ -2676,7 +2679,8 @@ input[type="text"] {
 #data-usage-button,
 #theme-toggle,
 #compass-button,
-#timetable-button {
+#timetable-button,
+#favourites-button {
     width: 36px;
     height: 36px;
     background-color: var(--btn-bg);
@@ -2698,7 +2702,8 @@ input[type="text"] {
 #data-usage-button:hover,
 #theme-toggle:hover,
 #compass-button:hover,
-#timetable-button:hover {
+#timetable-button:hover,
+#favourites-button:hover {
     background-color: var(--surface-hover);
     box-shadow: var(--shadow-md);
     transform: scale(1.06);
@@ -2710,7 +2715,8 @@ input[type="text"] {
 #data-usage-button:active,
 #theme-toggle:active,
 #compass-button:active,
-#timetable-button:active {
+#timetable-button:active,
+#favourites-button:active {
     transform: scale(0.96);
 }
 
@@ -2753,6 +2759,9 @@ input[type="text"] {
 }
 
 #timetable-button svg { stroke: var(--accent); transition: stroke 0.2s; }
+
+#favourites-button svg { fill: var(--fav-pink); transition: transform 0.2s; }
+#favourites-button:hover svg { transform: scale(1.1); }
 #timetable-button:hover svg { stroke: var(--accent-2); }
 
 #clear-route-button { display: none; }
@@ -3795,3 +3804,352 @@ html.theme-transition *::after {
 
     #search-results-container.visible { transform: translate(-50%, 0); }
 }
+
+
+/* ─── favourites ──────────────────────────────────────────────────────────── */
+/* heart toggle in the stop panel headers */
+.fav-heart-btn {
+    background: none;
+    border: none;
+    padding: 5px;
+    margin-left: -4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    flex-shrink: 0;
+    position: relative;
+    transition: background 0.2s;
+}
+.fav-heart-btn:hover { background: var(--surface-hover); }
+.fav-heart-btn svg {
+    width: 17px;
+    height: 17px;
+    fill: transparent;
+    stroke: var(--text-3);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    transition: fill 0.25s ease, stroke 0.25s ease;
+}
+.fav-heart-btn:hover svg { stroke: var(--text-2); }
+.fav-heart-btn.filled svg,
+.fav-heart-btn.filled:hover svg {
+    fill: var(--fav-pink);
+    stroke: var(--fav-pink);
+}
+.fav-heart-btn.pop svg { animation: fav-heart-pop 0.45s cubic-bezier(0.3, 0, 0.3, 1.4); }
+/* ring that expands out from the heart when it fills */
+.fav-heart-btn::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    border: 2px solid var(--fav-pink);
+    opacity: 0;
+    transform: scale(0.4);
+    pointer-events: none;
+}
+.fav-heart-btn.pop::after { animation: fav-heart-ring 0.5s ease-out; }
+
+@keyframes fav-heart-pop {
+    0%   { transform: scale(1); }
+    30%  { transform: scale(0.7); }
+    65%  { transform: scale(1.3); }
+    100% { transform: scale(1); }
+}
+@keyframes fav-heart-ring {
+    0%   { opacity: 0.7; transform: scale(0.4); }
+    100% { opacity: 0;   transform: scale(1.5); }
+}
+
+/* panel: bottom sheet on mobile, left side panel on desktop */
+#favourites-panel {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: 60svh;
+    box-sizing: border-box;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transform: translateY(100%);
+    opacity: 0;
+    pointer-events: none;
+    /* hidden after the slide-out so a closed sheet can't peek in when the
+       mobile browser toolbar resizes the viewport */
+    visibility: hidden;
+    transition: transform 0.38s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.38s ease, visibility 0s linear 0.38s;
+}
+#favourites-panel.visible {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+    transition: transform 0.38s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.38s ease, visibility 0s linear 0s;
+}
+
+/* desktop: left offset = controls column (12px + 36px button + 12px gap) */
+@media (min-width: 769px) {
+    #favourites-panel {
+        top: 68px;
+        bottom: auto;
+        left: 60px;
+        right: auto;
+        width: 340px;
+        max-width: calc(100% - 72px);
+        max-height: calc(var(--app-vh, 100vh) - 80px);
+        border-radius: var(--r-lg);
+        padding-bottom: 0;
+        transform: translateX(calc(-100% - 72px));
+    }
+    #favourites-panel.visible { transform: translateX(0); }
+}
+
+#favourites-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 14px 10px;
+    border-bottom: 1px solid var(--sep);
+    flex-shrink: 0;
+}
+#favourites-title { font-size: 15px; font-weight: 600; color: var(--text-1); margin: 0; }
+#favourites-close {
+    font-size: 22px;
+    line-height: 1;
+    color: var(--text-3);
+    cursor: pointer;
+    padding: 2px 4px;
+    transition: color 0.2s;
+}
+#favourites-close:hover { color: var(--text-1); }
+
+#favourites-list {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* fixed height so every row is the same size while dragging */
+.fav-row {
+    position: relative;
+    box-sizing: border-box;
+    height: 52px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 0 4px;
+    background: var(--surface-row);
+    border: 1px solid var(--sep);
+    border-radius: var(--r-md);
+    transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.2s ease, background 0.2s;
+}
+/* no transform transition while dragged so it tracks the pointer 1:1 */
+.fav-row.dragging {
+    z-index: 2;
+    background: var(--surface-hi);
+    box-shadow: var(--shadow-lg);
+    transition: box-shadow 0.2s ease, background 0.2s;
+    will-change: transform;
+}
+.fav-row.settling {
+    z-index: 2;
+    transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.2s ease, background 0.2s;
+}
+#favourites-list.is-dragging { user-select: none; -webkit-user-select: none; }
+
+.fav-drag-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 32px;
+    flex-shrink: 0;
+    color: var(--text-3);
+    cursor: grab;
+    touch-action: none;
+    border-radius: var(--r-sm);
+}
+.fav-drag-handle:hover { color: var(--text-2); }
+.fav-row.dragging .fav-drag-handle { cursor: grabbing; color: var(--text-1); }
+.fav-drag-handle svg { width: 18px; height: 18px; }
+
+.fav-type-icon {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+}
+.fav-type-icon svg { width: 17px; height: 17px; }
+.fav-type-icon.bus   { background: #1e5aa8; }
+.fav-type-icon.train { background: #64748b; }
+/* line id pill instead of an icon */
+.fav-type-icon.line {
+    width: auto;
+    min-width: 36px;
+    max-width: 52px;
+    height: 26px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 7px;
+    background: var(--accent-2);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    line-height: 26px;
+    text-align: center;
+}
+/* heart between the line id pill and the line name */
+#schedule-title .fav-heart-btn { margin: 0 0 0 -12px; }
+#schedule-title > span { min-width: 0; }
+
+.fav-text { flex: 1; min-width: 0; }
+.fav-name,
+.fav-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.fav-name { font-size: 14px; font-weight: 600; color: var(--text-1); }
+.fav-sub  { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+
+.fav-more-btn {
+    width: 28px;
+    height: 32px;
+    flex-shrink: 0;
+    margin-right: -6px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text-3);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: background 0.2s, color 0.2s;
+}
+.fav-more-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+.fav-more-btn svg { width: 18px; height: 18px; }
+
+.fav-open-btn {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: background 0.2s, color 0.2s, transform 0.15s;
+}
+.fav-open-btn:hover  { background: var(--accent); color: #fff; }
+.fav-open-btn:active { transform: scale(0.92); }
+.fav-open-btn svg { width: 18px; height: 18px; }
+
+.fav-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 8px 22px;
+}
+.fav-empty svg {
+    width: 34px;
+    height: 34px;
+    fill: transparent;
+    stroke: var(--text-3);
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+}
+
+/* naming popup */
+#fav-name-popup {
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(15, 23, 42, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+}
+#fav-name-popup.visible { opacity: 1; pointer-events: auto; }
+
+#fav-name-card {
+    width: 100%;
+    max-width: 340px;
+    box-sizing: border-box;
+    background: var(--surface-hi);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
+    padding: 16px;
+    font-family: var(--font);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    transform: translateY(8px) scale(0.97);
+    transition: transform 0.2s ease;
+}
+#fav-name-popup.visible #fav-name-card { transform: none; }
+
+#fav-name-label { font-size: 14px; font-weight: 600; color: var(--text-1); }
+
+#fav-name-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 12px;
+    /* 16px avoids ios safari zooming in on focus */
+    font-size: 16px;
+    font-family: var(--font);
+    color: var(--text-1);
+    background: var(--surface-row);
+    border: 1px solid var(--sep);
+    border-radius: var(--r-md);
+    outline: none;
+    transition: border-color 0.2s;
+}
+#fav-name-input:focus { border-color: var(--fav-pink); }
+
+#fav-name-actions { display: flex; justify-content: flex-end; gap: 8px; }
+#fav-name-actions button {
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: var(--r-full);
+    border: none;
+    cursor: pointer;
+    transition: background 0.2s, filter 0.2s;
+}
+#fav-name-cancel { background: var(--surface-hover); color: var(--text-2); }
+#fav-name-cancel:hover { filter: brightness(0.95); }
+#fav-name-save { background: var(--fav-pink); color: #fff; }
+#fav-name-save:hover { filter: brightness(1.08); }

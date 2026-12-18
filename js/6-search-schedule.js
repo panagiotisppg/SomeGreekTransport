@@ -15,7 +15,9 @@ async function showSchedulePanel(lineData) {
   scheduleLoadingOverlay.classList.add("visible");
   scheduleProgressBar.style.width = "0%";
 
-  scheduleTitle.innerHTML = `<div class="line-id-pill">${lineData.LineID}</div><span>${lineData.LineDescrEng}</span>`;
+  currentScheduleLine = { type: 'line', lineData };
+  scheduleTitle.innerHTML = `<div class="line-id-pill">${lineData.LineID}</div>${favHeartButtonHtml('line')}<span>${lineData.LineDescrEng}</span>`;
+  syncFavHearts();
   scheduleRoutesTitle.innerHTML = `Routes of <div class="line-id-pill">${lineData.LineID}</div>:`;
 
   if (!dataFeaturesEnabled.buses) {

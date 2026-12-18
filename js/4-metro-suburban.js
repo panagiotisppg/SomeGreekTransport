@@ -707,6 +707,7 @@ function showSuburbanInfo(properties) {
     .map(g => `<span class="suburban-line-pill" style="background:${suburbanGroupColors.get(g) || '#64748b'}">${g}</span>`)
     .join('');
   suburbanStationPanel.classList.add("visible");
+  if (typeof syncFavHearts === 'function') syncFavHearts();
 
   const contentArea = document.getElementById('suburban-station-content');
   showLoadingUI(contentArea, 'Loading Live Data...', true);

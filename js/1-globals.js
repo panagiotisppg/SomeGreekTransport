@@ -151,6 +151,8 @@ const suburbanRefreshDuration = 60;
 let userLocationWatcher = null;
 let isTrackingUser = false;
 let currentStopProperties = null;
+// line shown in the schedule panel: { type: 'line', lineData } or { type: 'cityline', entry, stop, line }
+let currentScheduleLine = null;
 let currentStopRouteData = null;
 let autoRefreshIntervalId = null;
 const autoRefreshDuration = 30;
