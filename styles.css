@@ -4149,6 +4149,9 @@ html.theme-transition *::after {
     cursor: pointer;
     transition: background 0.2s, filter 0.2s;
 }
+#fav-name-delete { background: none; color: var(--danger); }
+#fav-name-delete:hover { background: rgba(239, 68, 68, 0.1); }
+#fav-name-delete[hidden] { display: none; }
 #fav-name-cancel { background: var(--surface-hover); color: var(--text-2); }
 #fav-name-cancel:hover { filter: brightness(0.95); }
 #fav-name-save { background: var(--fav-pink); color: #fff; }

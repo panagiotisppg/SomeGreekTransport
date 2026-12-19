@@ -17,6 +17,7 @@ const favNamePopup = document.getElementById('fav-name-popup');
 const favNameCard = document.getElementById('fav-name-card');
 const favNameInput = document.getElementById('fav-name-input');
 const favNameCancel = document.getElementById('fav-name-cancel');
+const favNameDelete = document.getElementById('fav-name-delete');
 const favNameLabel = document.getElementById('fav-name-label');
 
 const FAV_HEART_PATH = 'M12 20.5s-7.5-4.6-9.2-9.3C1.7 8 3.6 4.5 7.1 4.5c2 0 3.5 1.1 4.9 2.9 1.4-1.8 2.9-2.9 4.9-2.9 3.5 0 5.4 3.5 4.3 6.7-1.7 4.7-9.2 9.3-9.2 9.3z';
@@ -123,6 +124,7 @@ let pendingFav = null;
 
 function openFavNamePopup(stop, btn, mode = 'add') {
   pendingFav = { mode, stop, btn };
+  favNameDelete.hidden = mode !== 'rename';
   const isLine = stop.type === 'line' || stop.type === 'cityline';
   favNameLabel.textContent = mode === 'rename'
     ? 'Rename this favourite'
@@ -181,6 +183,15 @@ favNameCard.addEventListener('submit', (e) => {
   closeFavNamePopup(true);
 });
 favNameCancel.addEventListener('click', () => closeFavNamePopup(false));
+// rename mode only: removes the favourite and un-fills its heart if that stop/line is open
+favNameDelete.addEventListener('click', () => {
+  if (!pendingFav || pendingFav.mode !== 'rename') return;
+  const { stop } = pendingFav;
+  closeFavNamePopup(false);
+  removeFavourite(stop.id);
+  syncFavHearts();
+  showPlotNotification(`Removed <span class="notif-highlight-pill" style="color:#e11d48">${escapeFavText(stop.name)}</span> from favourites`, 'notif-gray');
+});
 favNamePopup.addEventListener('click', (e) => {
   if (e.target === favNamePopup) closeFavNamePopup(false);
 });
