@@ -239,7 +239,7 @@ function setDimState(isDimmed) {
       const el = marker.getElement();
       el.style.transition = "opacity 1s linear";
       el.style.opacity = isDimmed ? "0.3" : "1";
-      el.style.pointerEvents = isDimmed ? "none" : "";
+      // dimmed only visually, stations stay clickable
     });
   });
 }
